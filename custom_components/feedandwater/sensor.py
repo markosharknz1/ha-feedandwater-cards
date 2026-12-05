@@ -25,6 +25,8 @@ ATTR_SAFETY_AT = "safety_at"
 ATTR_SAVED_SPEEDS = "saved_speeds"
 # Heaters/ATOs held off by the running mode, to turn back on afterwards
 ATTR_HELD_OFF = "held_off"
+# When the cabinet work light's linger timer will switch it off
+ATTR_CABINET_OFF_AT = "cabinet_off_at"
 ATTR_OFF_AT = "off_at"
 
 
@@ -86,13 +88,16 @@ class FeedStageSensor(FeedAndWaterEntity, RestoreEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         feed = self.tank.feed
-        return {
+        attrs = {
             ATTR_WAVEMAKERS_AT: _iso(feed.wavemakers_resume_at),
             ATTR_SKIMMER_AT: _iso(feed.skimmer_resume_at),
             ATTR_SAVED_SPEEDS: dict(feed.saved_speeds),
             ATTR_HELD_OFF: list(feed.saved_aux),
             "unresponsive": sorted(self.tank.unresponsive),
         }
+        if self.tank.cabinet:
+            attrs[ATTR_CABINET_OFF_AT] = _iso(self.tank.cabinet.off_at)
+        return attrs
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -100,7 +105,17 @@ class FeedStageSensor(FeedAndWaterEntity, RestoreEntity, SensorEntity):
         self.async_on_remove(
             self.tank.unresponsive_listeners.async_add_listener(self.async_write_ha_state)
         )
+        if self.tank.cabinet:
+            self.async_on_remove(
+                self.tank.cabinet.async_add_listener(self.async_write_ha_state)
+            )
         last = await self.async_get_last_state()
+        # A pending cabinet-light linger outlives the feed stage (the stage
+        # is idle while the light counts down), so restore it regardless.
+        if last is not None and self.tank.cabinet:
+            await self.tank.cabinet.async_restore(
+                _parse(last.attributes.get(ATTR_CABINET_OFF_AT))
+            )
         if last is not None and last.state not in (FEED_IDLE, "unknown", "unavailable"):
             saved = last.attributes.get(ATTR_SAVED_SPEEDS) or {}
             await self.tank.feed.async_restore(
@@ -128,19 +143,30 @@ class WaterChangeStageSensor(FeedAndWaterEntity, RestoreEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         water = self.tank.water
-        return {
+        attrs = {
             ATTR_WAVEMAKERS_AT: _iso(water.wavemakers_restart_at),
             ATTR_SKIMMER_AT: _iso(water.skimmer_restart_at),
             ATTR_SAFETY_AT: _iso(water.safety_at),
             ATTR_HELD_OFF: list(water.saved_aux),
         }
+        if self.tank.cabinet:
+            attrs[ATTR_CABINET_OFF_AT] = _iso(self.tank.cabinet.off_at)
+        return attrs
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(
             self.tank.water.async_add_listener(self.async_write_ha_state)
         )
+        if self.tank.cabinet:
+            self.async_on_remove(
+                self.tank.cabinet.async_add_listener(self.async_write_ha_state)
+            )
         last = await self.async_get_last_state()
+        if last is not None and self.tank.cabinet:
+            await self.tank.cabinet.async_restore(
+                _parse(last.attributes.get(ATTR_CABINET_OFF_AT))
+            )
         if last is not None and last.state not in (WC_IDLE, "unknown", "unavailable"):
             await self.tank.water.async_restore(
                 last.state,

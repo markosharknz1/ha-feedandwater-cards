@@ -26,6 +26,8 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_ATOS_FEED,
     CONF_ATOS_WATER_CHANGE,
+    CONF_CABINET_LIGHTS,
+    VALUE_CABINET_LIGHT_LINGER,
     CONF_HEATERS_FEED,
     CONF_HEATERS_WATER_CHANGE,
     CONF_KIND,
@@ -166,6 +168,7 @@ class TankData:
     water: "WaterChangeController" = field(init=False)
     power: "PowerLossController | None" = field(init=False, default=None)
     lights: "LightController | None" = field(init=False, default=None)
+    cabinet: "CabinetLightController | None" = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.feed = FeedController(self)
@@ -174,6 +177,8 @@ class TankData:
             self.power = PowerLossController(self)
         if self.entry.options.get(CONF_LIGHTS):
             self.lights = LightController(self)
+        if self.entry.options.get(CONF_CABINET_LIGHTS):
+            self.cabinet = CabinetLightController(self)
         if self.watched_onoff_entities():
             self._watchdog_unsub = async_track_time_interval(
                 self.hass,
@@ -453,6 +458,10 @@ class TankData:
             CONF_HEATERS_WATER_CHANGE,
             CONF_ATOS_FEED,
             CONF_ATOS_WATER_CHANGE,
+            # Cabinet lights are claimed while a mode runs and when the
+            # linger timer turns them off — watched, so flipping one by
+            # hand releases the claim instead of being re-asserted.
+            CONF_CABINET_LIGHTS,
         ):
             for entity_id in self.option_entities(key):
                 if (
@@ -983,6 +992,8 @@ class TankData:
             self.power.async_shutdown()
         if self.lights:
             self.lights.async_shutdown()
+        if self.cabinet:
+            self.cabinet.async_shutdown()
         self._night_cancel_timer()
         for entity_id in list(self._pump_pause_unsubs):
             self._cancel_pump_timer(entity_id)
@@ -1059,6 +1070,9 @@ class FeedController(_Notifier):
             if value is not None:
                 self.saved_speeds[entity_id] = value
 
+        # Work light first, so you can see what you're doing.
+        if tank.cabinet:
+            await tank.cabinet.async_mode_started("feed")
         await tank.async_turn("turn_off", tank.option_entities(CONF_WAVEMAKERS))
         await tank.async_turn("turn_off", tank.option_entities(CONF_SKIMMERS))
         # Heaters/ATOs wired for feed mode: snapshot what's running, then
@@ -1094,6 +1108,8 @@ class FeedController(_Notifier):
         await tank.async_turn("turn_on", tank.option_entities(CONF_WAVEMAKERS))
         await self._async_restore_aux()
         await self._async_restore_speeds()
+        if tank.cabinet:
+            await tank.cabinet.async_mode_finished("feed")
         self.stage = FEED_SETTLING
         self.wavemakers_resume_at = None
         self.skimmer_resume_at = dt_util.utcnow() + timedelta(
@@ -1106,6 +1122,8 @@ class FeedController(_Notifier):
         self._unsub_wavemakers = None
         await self.tank.async_turn("turn_on", self.tank.option_entities(CONF_WAVEMAKERS))
         await self._async_restore_aux()
+        if self.tank.cabinet:
+            await self.tank.cabinet.async_mode_finished("feed")
         self.stage = FEED_SETTLING
         self.wavemakers_resume_at = None
         self._notify()
@@ -1171,9 +1189,13 @@ class FeedController(_Notifier):
                 await self.tank.async_turn(
                     "turn_on", self.tank.option_entities(CONF_WAVEMAKERS)
                 )
+                if self.tank.cabinet:
+                    await self.tank.cabinet.async_mode_finished("feed")
                 stage = FEED_SETTLING
                 wavemakers_resume_at = None
             else:
+                if self.tank.cabinet:
+                    await self.tank.cabinet.async_mode_started("feed", resume=True)
                 self.stage = FEED_FEEDING
                 self.wavemakers_resume_at = wavemakers_resume_at
                 self.skimmer_resume_at = skimmer_resume_at
@@ -1226,6 +1248,9 @@ class WaterChangeController(_Notifier):
         if self.stage != WC_IDLE:
             return
         tank = self.tank
+        # Work light first, so you can see what you're doing.
+        if tank.cabinet:
+            await tank.cabinet.async_mode_started("water")
         await tank.async_turn("turn_off", tank.option_entities(CONF_RETURN_PUMPS))
         await tank.async_turn("turn_off", tank.option_entities(CONF_WAVEMAKERS))
         await tank.async_turn("turn_off", tank.option_entities(CONF_SKIMMERS))
@@ -1252,6 +1277,9 @@ class WaterChangeController(_Notifier):
         # level back, held-off heaters/ATOs come back on too.
         await tank.async_turn("turn_on", tank.option_entities(CONF_RETURN_PUMPS))
         await self._async_restore_aux()
+        # Water change is done — start the cabinet light's off countdown.
+        if tank.cabinet:
+            await tank.cabinet.async_mode_finished("water")
         now = dt_util.utcnow()
         delay1 = tank.values[VALUE_WAVEMAKER_RESTART_DELAY]
         delay2 = tank.values[VALUE_SKIMMER_RESTART_DELAY]
@@ -1328,6 +1356,8 @@ class WaterChangeController(_Notifier):
             await self._async_restore_aux()
 
         if stage == WC_PAUSED:
+            if self.tank.cabinet:
+                await self.tank.cabinet.async_mode_started("water", resume=True)
             self.stage = WC_PAUSED
             self.safety_at = safety_at
             if safety_at is not None and safety_at <= now:
@@ -1514,6 +1544,95 @@ class LightController(_Notifier):
         if self._unsub_listener:
             self._unsub_listener()
             self._unsub_listener = None
+
+
+class CabinetLightController(_Notifier):
+    """Cabinet/stand-interior work light: on when a feed or water change
+    starts, held on through the mode, off a slider-set delay after the
+    LAST active mode finishes ("Cabinet light off delay", 0 = straight
+    away, up to an hour). The lights are in the watched set, so a manual
+    flip at any point releases the claim — neither the linger timer's
+    bookkeeping nor the watchdog pulls the light back after that."""
+
+    def __init__(self, tank: TankData) -> None:
+        super().__init__()
+        self.tank = tank
+        self.off_at: datetime | None = None
+        self._active_modes: set[str] = set()
+        self._unsub: Callable[[], None] | None = None
+
+    def _entities(self) -> list[str]:
+        return self.tank.option_entities(CONF_CABINET_LIGHTS)
+
+    async def async_mode_started(self, mode: str, resume: bool = False) -> None:
+        """A feed or water change began — light on, pending off cancelled.
+
+        ``resume=True`` is the restart-restore path: the mode is registered
+        (so its finish schedules the linger) but no command is sent — the
+        light was already lit at the original start, and re-commanding at
+        boot would re-light one the user had since switched off by hand."""
+        if not self._entities():
+            return
+        self._cancel()
+        self.off_at = None
+        self._active_modes.add(mode)
+        if not resume:
+            await self.tank.async_turn("turn_on", self._entities())
+        self._notify()
+
+    async def async_mode_finished(self, mode: str) -> None:
+        """A mode's hands-on phase ended — once no mode is active, start
+        the linger countdown (or turn straight off at 0)."""
+        if not self._entities():
+            return
+        self._active_modes.discard(mode)
+        if self._active_modes:
+            return  # the other mode still wants the light
+        minutes = self.tank.values.get(VALUE_CABINET_LIGHT_LINGER, 0)
+        if minutes <= 0:
+            await self._async_off(dt_util.utcnow())
+            return
+        self.off_at = dt_util.utcnow() + timedelta(minutes=minutes)
+        self._schedule()
+        self._notify()
+
+    async def _async_off(self, _now: datetime) -> None:
+        self._unsub = None
+        self.off_at = None
+        await self.tank.async_turn("turn_off", self._entities())
+        self._notify()
+
+    def _schedule(self) -> None:
+        self._cancel()
+        if self.off_at is not None:
+            self._unsub = async_track_point_in_time(
+                self.tank.hass, self._async_off, self.off_at
+            )
+
+    def _cancel(self) -> None:
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
+
+    async def async_restore(self, off_at: datetime | None) -> None:
+        """Rebuild a pending linger after an HA restart. A None (the timer
+        had fired, or none was running) restores nothing, so a light the
+        user turned on since is left alone. An active restored mode also
+        wins — its own finish will schedule a fresh linger."""
+        if off_at is None or self._active_modes:
+            return
+        if self.off_at is not None and off_at <= self.off_at:
+            return
+        self.off_at = off_at
+        if off_at <= dt_util.utcnow():
+            await self._async_off(off_at)
+        else:
+            self._schedule()
+            self._notify()
+
+    @callback
+    def async_shutdown(self) -> None:
+        self._cancel()
 
 
 class PowerLossController:

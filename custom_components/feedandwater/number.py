@@ -9,8 +9,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    CONF_CABINET_LIGHTS,
     DOMAIN,
     NUMBER_SPECS,
+    VALUE_CABINET_LIGHT_LINGER,
     VALUE_LIGHT_TIMER,
     VALUE_NIGHT_LEVEL,
     VALUE_NIGHT_TIMER,
@@ -32,6 +34,8 @@ async def async_setup_entry(
             return tank.power is not None
         if key in (VALUE_NIGHT_LEVEL, VALUE_NIGHT_TIMER):
             return tank.has_night
+        if key == VALUE_CABINET_LIGHT_LINGER:
+            return bool(tank.option_entities(CONF_CABINET_LIGHTS))
         # Everything else belongs to feed/water-change — only for tanks
         # with pause/resume hardware (not lights-only entries).
         return tank.has_equipment

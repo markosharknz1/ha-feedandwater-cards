@@ -23,6 +23,7 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_ATOS_FEED,
     CONF_ATOS_WATER_CHANGE,
+    CONF_CABINET_LIGHTS,
     CONF_HEATERS_FEED,
     CONF_HEATERS_WATER_CHANGE,
     CONF_KIND,
@@ -187,6 +188,9 @@ def _hardware_schema(current: dict[str, Any]) -> vol.Schema:
         ): ON_OFF_SELECTOR,
         vol.Optional(
             CONF_LIGHTS, default=current.get(CONF_LIGHTS, [])
+        ): LIGHTS_SELECTOR,
+        vol.Optional(
+            CONF_CABINET_LIGHTS, default=current.get(CONF_CABINET_LIGHTS, [])
         ): LIGHTS_SELECTOR,
         vol.Optional(
             CONF_SPEED_DISPLAYS, default=current.get(CONF_SPEED_DISPLAYS, [])

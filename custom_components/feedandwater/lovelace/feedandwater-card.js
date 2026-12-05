@@ -55,6 +55,7 @@ const NUMBER_SUFFIXES = [
   "power_loss_delay",
   "last_water_change_volume",
   "light_timer",
+  "cabinet_light_linger",
 ];
 const TEXT_SUFFIXES = ["tracked_devices"];
 
@@ -73,6 +74,7 @@ const SETTINGS_SLIDERS = [
   ["wavemaker_restart_delay", "Wavemaker restart delay", "min"],
   ["skimmer_restart_delay", "Skimmer restart delay", "min"],
   ["light_timer", "Light timer (0 = until off)", "min"],
+  ["cabinet_light_linger", "Cabinet light off delay", "min"],
 ];
 
 // Shared by the card and its editor so "which tanks exist" is answered

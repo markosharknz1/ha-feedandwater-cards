@@ -87,6 +87,7 @@
           "atos_feed": "ATO(s) — off while feeding",
           "power_sensor": "Mains/UPS power sensor",
           "lights": "Stand / tank light(s)",
+          "cabinet_lights": "Cabinet work light(s)",
           "speed_displays": "Speed display(s)",
           "equipment": "Equipment to watch",
           "tank_volume_l": "Tank volume (optional)"
@@ -102,7 +103,8 @@
           "atos_feed": "Optional. ATO(s) to also pause while feed mode runs; restored when the wavemakers resume.",
           "power_sensor":"Optional. A sensor that shows when mains/UPS power is on — enables a delayed skimmer restart after a power cut, so it doesn't foam over.",
           "lights": "Optional. Lights (or anything switchable — e.g. a Tapo plug running LED strips) you want a tap-to-run timer for. The Light timer slider sets how long they stay on; 0 keeps them on until you tap Lights off.",
-          "speed_displays": "Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
+          "cabinet_lights": "Optional. Lighting inside the cabinet/stand, switched on the moment you start a feed or water change so you can see what you're doing. It stays on through the mode and switches off by itself afterwards — the \"Cabinet light off delay\" slider sets how long after you're done (0 = straight away, up to an hour). Flip the light yourself at any point and the integration lets go of it.",
+          "speed_displays":"Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
           "equipment": "Optional. Extra devices for the Equipment status card — dosers, ATO, heaters… (switches, sensors, binary sensors, numbers).",
           "tank_volume_l": "Total system volume in litres. Enables water-change stats — e.g. how many % of the tank you're changing per week."
         }
@@ -204,6 +206,7 @@
           "atos_feed": "ATO(s) — off while feeding",
           "power_sensor": "Mains/UPS power sensor",
           "lights": "Stand / tank light(s)",
+          "cabinet_lights": "Cabinet work light(s)",
           "speed_displays": "Speed display(s)",
           "equipment": "Equipment to watch",
           "tank_volume_l": "Tank volume (optional)",
@@ -222,7 +225,8 @@
           "atos_feed": "Optional. ATO(s) to also pause while feed mode runs; restored when the wavemakers resume.",
           "power_sensor":"Optional. A sensor that shows when mains/UPS power is on — enables a delayed skimmer restart after a power cut, so it doesn't foam over.",
           "lights": "Optional. Lights (or anything switchable — e.g. a Tapo plug running LED strips) you want a tap-to-run timer for. The Light timer slider sets how long they stay on; 0 keeps them on until you tap Lights off.",
-          "speed_displays": "Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
+          "cabinet_lights": "Optional. Lighting inside the cabinet/stand, switched on the moment you start a feed or water change so you can see what you're doing. It stays on through the mode and switches off by itself afterwards — the \"Cabinet light off delay\" slider sets how long after you're done (0 = straight away, up to an hour). Flip the light yourself at any point and the integration lets go of it.",
+          "speed_displays":"Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
           "equipment": "Optional. Extra devices for the Equipment status card — dosers, ATO, heaters… (switches, sensors, binary sensors, numbers)."
         }
       }
@@ -253,6 +257,9 @@
       },
       "light_timer": {
         "name": "Light timer"
+      },
+      "cabinet_light_linger": {
+        "name": "Cabinet light off delay"
       },
       "night_level": {
         "name": "Night level"

@@ -21,6 +21,10 @@ CONF_HEATERS_WATER_CHANGE = "heaters_water_change"
 CONF_ATOS_FEED = "atos_feed"
 CONF_ATOS_WATER_CHANGE = "atos_water_change"
 CONF_LIGHTS = "lights"
+# Cabinet/stand-interior lighting: turned on when a feed or water change
+# starts (hands-on work light), turned off a slider-set delay after the
+# mode finishes. Watched, so a manual flip releases the claim.
+CONF_CABINET_LIGHTS = "cabinet_lights"
 CONF_SPEED_DISPLAYS = "speed_displays"
 # Equipment status card: any entities to watch (dosers, ATO, heaters…)
 CONF_EQUIPMENT = "equipment"
@@ -52,6 +56,7 @@ VALUE_SKIMMER_RESTART_DELAY = "skimmer_restart_delay"
 VALUE_POWER_LOSS_DELAY = "power_loss_delay"
 VALUE_LAST_WATER_CHANGE_VOLUME = "last_water_change_volume"
 VALUE_LIGHT_TIMER = "light_timer"
+VALUE_CABINET_LIGHT_LINGER = "cabinet_light_linger"
 VALUE_NIGHT_LEVEL = "night_level"
 VALUE_NIGHT_TIMER = "night_timer"
 
@@ -68,6 +73,9 @@ NUMBER_SPECS: dict[str, tuple[float, float, float, float, str]] = {
     # 0 = stay on until turned off manually; up-to-an-hour range keeps the
     # slider usable (user feedback: 8h max made real values a sliver)
     VALUE_LIGHT_TIMER: (0, 0, 60, 5, "min"),
+    # How long the cabinet light stays on after a feed/water change is
+    # done (0 = off as soon as the mode finishes, up to an hour)
+    VALUE_CABINET_LIGHT_LINGER: (15, 0, 60, 5, "min"),
     # Night Feed viewing-light brightness
     VALUE_NIGHT_LEVEL: (25, 5, 100, 5, "%"),
     # Night Feed auto-off timer: 0 = stay on until turned off manually. Read
