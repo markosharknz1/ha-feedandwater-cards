@@ -12,12 +12,16 @@ from .const import (
     CONF_CABINET_LIGHTS,
     DOMAIN,
     NUMBER_SPECS,
+    TEMP_GUARD_SPEC_F,
     VALUE_CABINET_LIGHT_LINGER,
+    VALUE_TEMP_GUARD_MIN,
     VALUE_LIGHT_TIMER,
     VALUE_NIGHT_LEVEL,
     VALUE_NIGHT_TIMER,
     VALUE_POWER_LOSS_DELAY,
 )
+from homeassistant.const import UnitOfTemperature
+
 from .controllers import TankData
 from .entity import FeedAndWaterEntity
 
@@ -36,6 +40,8 @@ async def async_setup_entry(
             return tank.has_night
         if key == VALUE_CABINET_LIGHT_LINGER:
             return bool(tank.option_entities(CONF_CABINET_LIGHTS))
+        if key == VALUE_TEMP_GUARD_MIN:
+            return tank.guard is not None
         # Everything else belongs to feed/water-change — only for tanks
         # with pause/resume hardware (not lights-only entries).
         return tank.has_equipment
@@ -50,6 +56,12 @@ class TankNumber(FeedAndWaterEntity, RestoreNumber):
         super().__init__(tank, "number", key)
         self.key = key
         default, minimum, maximum, step, unit = NUMBER_SPECS[key]
+        if (
+            key == VALUE_TEMP_GUARD_MIN
+            and tank.hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT
+        ):
+            # The threshold lives in the system unit, like the sensor state
+            default, minimum, maximum, step, unit = TEMP_GUARD_SPEC_F
         self._attr_native_min_value = minimum
         self._attr_native_max_value = maximum
         self._attr_native_step = step

@@ -4,6 +4,11 @@ Step 1 asks for the tank name + slug (the entity_id prefix — same rule as
 generate_tank.py in the YAML flavor). Step 2 picks the hardware entities.
 Hardware picks land in entry.options so the OptionsFlow can rewire them
 later (e.g. demo entities -> real pumps) without recreating the entry.
+
+The hardware form is grouped into collapsible sections (pumps, heaters &
+ATO, lighting, monitoring, alerts). Sections nest the submitted data one
+level deep; _flatten() undoes that, so entry.options stays the same flat
+dict it has always been.
 """
 from __future__ import annotations
 
@@ -17,7 +22,8 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from .const import (
@@ -43,9 +49,17 @@ from .const import (
     CONF_NIGHT_DIM_CHANNELS,
     CONF_NIGHT_MODE_OPTION,
     CONF_NIGHT_MODE_SELECTS,
+    CONF_NOTIFY,
+    CONF_TEMP_GUARD_RESTART,
+    CONF_TEMP_SENSOR,
     CONF_WAVEMAKERS,
     DOMAIN,
     KIND_MAINTENANCE,
+    SECTION_ALERTS,
+    SECTION_HEATERS,
+    SECTION_LIGHTING,
+    SECTION_MONITORING,
+    SECTION_PUMPS,
 )
 from .util import slugify_name, valid_slug
 
@@ -96,6 +110,16 @@ MAINT_INTERVAL_SELECTOR = selector.NumberSelector(
         min=0, max=365, step=1, unit_of_measurement="days",
         mode=selector.NumberSelectorMode.BOX,
     )
+)
+TEMP_SENSOR_SELECTOR = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
+)
+SECTIONS = (
+    SECTION_PUMPS,
+    SECTION_HEATERS,
+    SECTION_LIGHTING,
+    SECTION_MONITORING,
+    SECTION_ALERTS,
 )
 TANK_VOLUME_SELECTOR = selector.NumberSelector(
     selector.NumberSelectorConfig(
@@ -152,62 +176,131 @@ REDSEA_STATUS_SELECTOR = selector.EntitySelector(
 )
 
 
-def _hardware_schema(current: dict[str, Any]) -> vol.Schema:
-    """Hardware pickers, pre-filled with current values when re-shown by
-    the OptionsFlow."""
+def _notify_selector(hass: HomeAssistant, current: list[str]) -> selector.SelectSelector:
+    """Where push alerts go. Offers every notify service the instance has
+    (the companion app registers "notify.mobile_app_<phone>") and every
+    notify entity; anything else can be typed in."""
+    targets = {
+        f"notify.{name}"
+        for name in hass.services.async_services().get("notify", {})
+        if name not in ("send_message", "persistent_notification")
+    }
+    targets.update(hass.states.async_entity_ids("notify"))
+    targets.update(current)
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=sorted(targets),
+            multiple=True,
+            custom_value=True,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+def _optional_entity(key: str, current: dict[str, Any]) -> vol.Optional:
+    """A single-entity field that can be cleared again: the current pick is
+    a suggested value rather than a default (a default would silently come
+    back whenever the field is emptied)."""
+    value = current.get(key)
+    if value:
+        return vol.Optional(key, description={"suggested_value": value})
+    return vol.Optional(key)
+
+
+def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Undo the per-section nesting of a submitted hardware form."""
+    flat: dict[str, Any] = {}
+    for key, value in user_input.items():
+        if key in SECTIONS and isinstance(value, dict):
+            flat.update(value)
+        else:
+            flat[key] = value
+    return flat
+
+
+def _hardware_schema(hass: HomeAssistant, current: dict[str, Any]) -> vol.Schema:
+    """Hardware pickers in collapsible sections, pre-filled with current
+    values when re-shown by the OptionsFlow."""
     # All equipment is optional: a "tank" can be as small as a single light
     # on a plug (lights-only entry) — features whose hardware is absent
     # simply don't create their entities.
-    schema: dict[Any, Any] = {
-        vol.Optional(
-            CONF_WAVEMAKERS, default=current.get(CONF_WAVEMAKERS, [])
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_SKIMMERS, default=current.get(CONF_SKIMMERS, [])
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_RETURN_PUMPS, default=current.get(CONF_RETURN_PUMPS, [])
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_PUMP_SPEED_CONTROLS,
-            default=current.get(CONF_PUMP_SPEED_CONTROLS, []),
-        ): SPEED_SELECTOR,
-        vol.Optional(
-            CONF_HEATERS_WATER_CHANGE,
-            default=current.get(CONF_HEATERS_WATER_CHANGE, []),
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_HEATERS_FEED, default=current.get(CONF_HEATERS_FEED, [])
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_ATOS_WATER_CHANGE,
-            default=current.get(CONF_ATOS_WATER_CHANGE, []),
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_ATOS_FEED, default=current.get(CONF_ATOS_FEED, [])
-        ): ON_OFF_SELECTOR,
-        vol.Optional(
-            CONF_LIGHTS, default=current.get(CONF_LIGHTS, [])
-        ): LIGHTS_SELECTOR,
-        vol.Optional(
-            CONF_CABINET_LIGHTS, default=current.get(CONF_CABINET_LIGHTS, [])
-        ): LIGHTS_SELECTOR,
-        vol.Optional(
-            CONF_SPEED_DISPLAYS, default=current.get(CONF_SPEED_DISPLAYS, [])
-        ): SPEED_CARD_SELECTOR,
-        vol.Optional(
-            CONF_EQUIPMENT, default=current.get(CONF_EQUIPMENT, [])
-        ): EQUIPMENT_SELECTOR,
+
+    def picker(key: str, sel: Any) -> tuple[vol.Optional, Any]:
+        return vol.Optional(key, default=current.get(key, [])), sel
+
+    groups: dict[str, dict[Any, Any]] = {
+        SECTION_PUMPS: dict(
+            [
+                picker(CONF_WAVEMAKERS, ON_OFF_SELECTOR),
+                picker(CONF_SKIMMERS, ON_OFF_SELECTOR),
+                picker(CONF_RETURN_PUMPS, ON_OFF_SELECTOR),
+                picker(CONF_PUMP_SPEED_CONTROLS, SPEED_SELECTOR),
+            ]
+        ),
+        SECTION_HEATERS: {
+            **dict(
+                [
+                    picker(CONF_HEATERS_WATER_CHANGE, ON_OFF_SELECTOR),
+                    picker(CONF_HEATERS_FEED, ON_OFF_SELECTOR),
+                    picker(CONF_ATOS_WATER_CHANGE, ON_OFF_SELECTOR),
+                    picker(CONF_ATOS_FEED, ON_OFF_SELECTOR),
+                ]
+            ),
+            _optional_entity(CONF_TEMP_SENSOR, current): TEMP_SENSOR_SELECTOR,
+            vol.Optional(
+                CONF_TEMP_GUARD_RESTART,
+                default=current.get(CONF_TEMP_GUARD_RESTART, True),
+            ): selector.BooleanSelector(),
+        },
+        SECTION_LIGHTING: dict(
+            [
+                picker(CONF_LIGHTS, LIGHTS_SELECTOR),
+                picker(CONF_CABINET_LIGHTS, LIGHTS_SELECTOR),
+            ]
+        ),
+        SECTION_MONITORING: {
+            **dict(
+                [
+                    picker(CONF_SPEED_DISPLAYS, SPEED_CARD_SELECTOR),
+                    picker(CONF_EQUIPMENT, EQUIPMENT_SELECTOR),
+                ]
+            ),
+            _optional_entity(CONF_POWER_SENSOR, current): POWER_SELECTOR,
+            vol.Optional(
+                CONF_TANK_VOLUME, default=current.get(CONF_TANK_VOLUME, 0)
+            ): TANK_VOLUME_SELECTOR,
+        },
+        SECTION_ALERTS: {
+            vol.Optional(
+                CONF_NOTIFY, default=current.get(CONF_NOTIFY, [])
+            ): _notify_selector(hass, list(current.get(CONF_NOTIFY, []))),
+        },
     }
-    power_current = current.get(CONF_POWER_SENSOR)
-    if power_current:
-        schema[vol.Optional(CONF_POWER_SENSOR, default=power_current)] = POWER_SELECTOR
-    else:
-        schema[vol.Optional(CONF_POWER_SENSOR)] = POWER_SELECTOR
-    schema[
-        vol.Optional(CONF_TANK_VOLUME, default=current.get(CONF_TANK_VOLUME, 0))
-    ] = TANK_VOLUME_SELECTOR
-    return vol.Schema(schema)
+
+    def in_use(fields: dict[Any, Any]) -> bool:
+        # The guard's restart toggle defaults to on — not a sign of use.
+        return any(
+            current.get(str(marker))
+            for marker in fields
+            if str(marker) != CONF_TEMP_GUARD_RESTART
+        )
+
+    # A brand-new tank opens on the pumps; when rewiring, every section
+    # that already has something in it opens too. The rest stay folded.
+    fresh = not any(in_use(fields) for fields in groups.values())
+    return vol.Schema(
+        {
+            vol.Required(name): section(
+                vol.Schema(fields),
+                {
+                    "collapsed": not (
+                        in_use(fields) or (fresh and name == SECTION_PUMPS)
+                    )
+                },
+            )
+            for name, fields in groups.items()
+        }
+    )
 
 
 def _night_options_schema(current: dict[str, Any]) -> vol.Schema:
@@ -524,10 +617,10 @@ class FeedAndWaterConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(
                 title=self._name or self._slug or "Tank",
                 data={CONF_SLUG: self._slug},
-                options=user_input,
+                options=_flatten(user_input),
             )
         return self.async_show_form(
-            step_id="hardware", data_schema=_hardware_schema({})
+            step_id="hardware", data_schema=_hardware_schema(self.hass, {})
         )
 
     @staticmethod
@@ -562,11 +655,11 @@ class FeedAndWaterOptionsFlow(OptionsFlow):
                 if user_input.get(CONF_NIGHT_MODE_OPTION):
                     options[CONF_NIGHT_MODE_OPTION] = user_input[CONF_NIGHT_MODE_OPTION]
                 return self.async_create_entry(data=options)
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data=_flatten(user_input))
         if is_maint:
             schema = _maintenance_schema(dict(self.entry.options))
         elif is_night:
             schema = _night_options_schema(dict(self.entry.options))
         else:
-            schema = _hardware_schema(dict(self.entry.options))
+            schema = _hardware_schema(self.hass, dict(self.entry.options))
         return self.async_show_form(step_id="init", data_schema=schema)

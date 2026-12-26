@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup guide
+    url: https://github.com/markosharknz1/ha-feedandwater-cards/blob/main/docs/INTEGRATION.md
+    about: Installing, wiring a tank, the dashboard cards and what each entity does.

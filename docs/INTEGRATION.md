@@ -8,19 +8,29 @@ hand-editable configuration.
 
 ## Install
 
-1. **HACS > Integrations > ⋮ > Custom repositories** — add
-   `https://github.com/markosharknz1/ha-feedandwater-cards` with category
-   **Integration**, then install **Reef Feed & Water** and restart HA.
+1. **HACS** — search for **Reef Feed & Water** (it is in the HACS default
+   store, no custom repository needed), download it and restart HA.
+   Needs Home Assistant 2024.8 or newer.
 2. **Settings > Devices & Services > + Add Integration** — search
    "Reef Feed & Water".
 3. **Step 1 — identity**: tank name (shown on dashboards) and slug (the
    entity_id prefix, e.g. `reef` → `button.reef_start_feed`). Lowercase
    letters/digits/underscores, starting with a letter.
-4. **Step 2 — hardware**: pick your entities. Wavemaker(s), Skimmer(s),
-   and Return pump(s) accept any `switch` or `fan` entities, any brand.
-   Optionally add return-pump speed `number` entities (enables the
-   feed-mode speed drop with automatic save/restore) and a mains/UPS
-   `binary_sensor` (enables the power-loss skimmer restart delay).
+4. **Step 2 — hardware**: pick your entities. The form is grouped into
+   sections; only **Pumps & skimmer** is open to begin with, the rest are
+   optional and stay folded until you want them:
+   - **Pumps & skimmer** — Wavemaker(s), Skimmer(s) and Return pump(s)
+     accept any `switch` or `fan` entities, any brand. Optionally add
+     return-pump speed controls (enables the feed-mode speed drop with
+     automatic save/restore).
+   - **Heaters & ATO** — devices to hold off while feeding and/or during
+     a water change (picked separately per mode), plus the temperature
+     guard (see below).
+   - **Lighting** — a tap-to-run light timer and a cabinet work light.
+   - **Monitoring & extras** — extra pumps for the Speed card, devices
+     for the Equipment card, a mains/UPS `binary_sensor` (enables the
+     power-loss skimmer restart delay) and the tank volume.
+   - **Phone alerts** — who to tell when the tank needs you.
 
 Repeat once per tank — every tank's entities are prefixed with its own
 slug, so nothing collides.
@@ -59,6 +69,41 @@ lights on a smart plug) additionally get:
 | `button.<slug>_lights_off` | Turn them off (or end a running timer early) |
 | `number.<slug>_light_timer` | Minutes until auto-off — **0 = stay on until you tap off** |
 | `sensor.<slug>_light_stage` | `off` / `on` / `on_timed` (+ the scheduled off time) |
+
+Every tank also gets **scheduled feeds**:
+
+| Entity | Purpose |
+|---|---|
+| `text.<slug>_feed_schedule` | Daily feed times, 24-hour, comma-separated — e.g. `08:00, 18:30`. Empty = no schedule |
+| `switch.<slug>_scheduled_feeds` | Pause the schedule without losing the times |
+
+At each time, feed mode starts with the Feed duration slider's value. A
+slot is skipped (not queued) if a feed or water change is already running,
+and slots missed while HA was down are not run late. Both are editable in
+the tank card's ⚙ drawer, and the card shows the next scheduled feed.
+`sensor.<slug>_feed_stage` carries `schedule` and `next_scheduled_feed`
+attributes.
+
+Tanks with a **temperature sensor and at least one heater role** get the
+**heater guard**:
+
+| Entity | Purpose |
+|---|---|
+| `number.<slug>_temp_guard_min` | Heater guard temperature (default 24 °C / 75 °F) |
+
+While feed mode or a water change is holding a heater off, a reading below
+this raises an alert (phone alert, HA notification and a
+`feedandwater_temperature_guard` event) and turns the held heater(s) back
+on early; the mode itself carries on. **If your heater sits where the
+water level drops during a water change, switch off "Guard turns held
+heaters back on"** in the Heaters & ATO section — a heater running dry can
+crack — and the guard will only alert you.
+
+**Phone alerts** (optional, pick targets under Phone alerts — the Home
+Assistant app shows up as `notify.mobile_app_<your phone>`) are sent for:
+a device that still hasn't obeyed after two watchdog retries (for example
+a heater that didn't come back on), the heater guard tripping, and a water
+change left paused until the 2-hour safety restart.
 
 The feed and water-change sequences also **survive HA restarts** — an
 in-flight sequence is recovered on startup (overdue steps run immediately,
@@ -245,6 +290,15 @@ content: >
   {% endfor %}
   {% endif %}
 ```
+
+## Reporting a problem
+
+Open the tank under **Settings > Devices & services > Reef Feed & Water**,
+choose **⋮ > Download diagnostics**, and attach the file to a
+[new issue](https://github.com/markosharknz1/ha-feedandwater-cards/issues/new/choose).
+It records how the tank is wired, what each device is reporting, where
+each sequence is up to and what the watchdog has commanded. Phone alert
+targets are left out.
 
 ## Notes
 

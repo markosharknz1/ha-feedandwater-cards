@@ -12,8 +12,8 @@ as the device shows up in Home Assistant as a `switch` or `fan` entity
 
 ## Two ways to install
 
-**1. HACS integration (recommended)** — add this repo to HACS as an
-Integration, then Settings > Devices & Services > Add Integration >
+**1. HACS integration (recommended)** — search HACS for "Reef Feed &
+Water" and download it, then Settings > Devices & Services > Add Integration >
 "Reef Feed & Water". One form per tank: name it, pick your wavemaker/
 skimmer/pump entities, done — every helper, automation behavior, and
 sensor is created for you, and in-flight feed/water-change sequences even
@@ -94,3 +94,19 @@ reef-ha-cards/
   `input_boolean.frag_feed_mode`, etc. This is what `generate_tank.py`
   automates: it takes a slug + display name and stamps every template in
   `templates/` into a fully prefixed set under `tanks/<slug>/`.
+
+## Development
+
+Two test suites, both run by CI on every push:
+
+```bash
+pytest                                   # pure logic, no Home Assistant needed
+pip install -r requirements-test.txt
+pytest -c pytest-ha.ini                  # the integration inside a real HA core
+```
+
+The second suite loads the integration into an in-process Home Assistant
+(`pytest-homeassistant-custom-component`) with fake switches, and drives
+feed mode, water changes, the watchdog, restart recovery, the config
+flow and the rest through real service calls and a frozen clock. Release
+history is in [CHANGELOG.md](CHANGELOG.md).

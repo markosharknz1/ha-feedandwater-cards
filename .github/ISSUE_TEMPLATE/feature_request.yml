@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest something the pack should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do with your tank?
+      description: The situation, not the solution. "My ATO floods the sump when..." is more useful than "add a switch".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like it to do?
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware it involves (optional)
+      placeholder: "Red Sea ReefMat, generic smart plug, ..."

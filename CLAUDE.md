@@ -1,84 +1,85 @@
-# CLAUDE.md — Reef Tank HA Cards
+# CLAUDE.md — Reef Feed & Water
 
-Drop this file in the repo root (it already is) and open the folder in
-Claude Code — it'll read this automatically for context on what the
-project is and what's been done so far.
+Context for anyone (or any Claude session) opening this repo.
 
 ## What this is
 
-A vendor-agnostic Home Assistant automation blueprint + dashboard card
-pack for reef tanks, built for sharing with the reefing community.
-Works with any switch/fan/number entity regardless of brand (Tapo,
-Jebao, Shelly, Red Sea, native Zigbee, etc.) because it only calls
-generic HA services against entities the installer chooses.
+A vendor-agnostic Home Assistant pack for reef tanks, in two flavors that
+share one repo:
 
-Multi-tank support works via a generator script (`generate_tank.py`)
-that stamps prefixed entity_ids and cards out of `templates/` into
-`tanks/<slug>/`, so `display` and `frag` tanks never collide.
+1. **The integration** (`custom_components/feedandwater/`, domain
+   `feedandwater`) — the recommended path, in the HACS default store. One
+   config entry per tank; it only ever calls generic HA services
+   (`homeassistant.turn_on/off`, `number.set_value`, `fan.set_percentage`)
+   against entities the user picks, so any brand works. Ships its own
+   Lovelace cards (`lovelace/feedandwater-card.js`, one file, 13 cards).
+2. **The YAML flavor** (`blueprints/`, `templates/`, `generate_tank.py`,
+   `tanks/`) — the original hand-pasted helpers + blueprints. Kept for
+   people who want to own every line. `generate_tank.py <slug> "<Title>"`
+   stamps `templates/` into `tanks/<slug>/` using only the `{{SLUG}}` and
+   `{{TITLE}}` placeholders; never hand-edit `tanks/`.
 
-## Structure
+User docs: `README.md`, `docs/INTEGRATION.md` (integration), the other
+`docs/*.md` (YAML flavor). Release history: `CHANGELOG.md`.
+
+## Integration layout
 
 ```
-blueprints/automation/   3 shared automations (not tank-specific — take entity inputs)
-  reef_feed_mode.yaml           wavemakers pause, return pump speed drops, skimmer pauses longer
-  reef_water_change_mode.yaml   pause all, then staged restart: pump → wavemakers → skimmer
-  reef_skimmer_power_delay.yaml delayed skimmer restart after a power outage
-templates/                Source files with {{SLUG}}/{{TITLE}} placeholders
-generate_tank.py          python3 generate_tank.py <slug> "<Title>" — stamps out a tank
-tanks/display/, tanks/frag/   Two already-generated example tanks
-README.md                 Short landing page + quick start, links into docs/
-docs/                      Full documentation, split by topic (PREREQUISITES,
-                           INSTALL, FEED_MODE, WATER_CHANGE, DASHBOARD,
-                           COMPATIBILITY, CUSTOMIZING) — was one long README
-                           until 2026-08-01, split for readability
+const.py         option keys, number specs, stage names, form section names
+config_flow.py   menu flow (tank / light / night / speeds / equipment /
+                 maintenance / redsea); tank hardware form in sections,
+                 _flatten() keeps entry.options a flat dict
+controllers.py   all behavior. TankData (one per entry) + FeedController,
+                 WaterChangeController, PowerLossController, LightController,
+                 CabinetLightController, TemperatureGuard, FeedScheduler
+button/number/sensor/switch/text.py   thin entities over TankData
+diagnostics.py   Download diagnostics
+frontend.py      serves + registers the card JS (CARD_VERSION cache-buster)
+util.py          pure helpers (no HA imports) — unit-tested directly
 ```
 
-## Status — what's built vs. what's unverified
+## Rules that have bitten before
 
-Everything is written and internally consistent (YAML validated, template
-substitution tested, no leftover `{{SLUG}}`/`{{TITLE}}` tokens). **None
-of it has been tested against a live Home Assistant instance.** The
-riskiest pieces to verify first, in order:
+- **Every role that `async_turn` commands must be in
+  `TankData.watched_onoff_entities()`.** `async_turn` registers a
+  watchdog claim; only watched entities can have that claim released by
+  a manual override. Miss one and the watchdog fights the user forever
+  (found in HACS review, v0.21.0 → fixed v0.22.0).
+- **A manual flip always wins; a dropout never does.** A state change
+  between two available states without one of our contexts releases the
+  claim. Passing through `unavailable` keeps it.
+- **Restore never re-commands.** Controller state persists through the
+  stage sensors' attributes; on restart, overdue steps run, future ones
+  are rescheduled, and anything already in the right state is left alone.
+- **Card HTML: every external string goes through `esc()`** before it is
+  interpolated into `innerHTML` (also from HACS review).
+- `strings.json` and `translations/en.json` must stay byte-identical.
+- Bump `CARD_VERSION` (frontend.py) with any card JS change, and
+  `manifest.json` `version` every release.
+- Sequencing in `controllers.py` mirrors the blueprints; change both or
+  neither.
 
-1. **`reef_feed_mode.yaml`** — the return-pump speed save/restore via
-   `input_text` + `tojson`/`from_json` round-trip, and the "cancel early"
-   branch that re-times the skimmer buffer from the moment of
-   cancellation rather than turning the skimmer straight back on.
-2. **`reef_water_change_mode.yaml`** — the safety-timeout path (toggle
-   left on too long); this was restructured once already to fix a
-   retrigger bug (see `mode: single` + `max_exceeded: silent` and the
-   comment above the toggle-off action — don't revert that without
-   understanding why it's there).
-3. **`timer.*` `finishes_at` attribute usage** in the Mushroom card
-   templates (`relative_time(as_datetime(state_attr(...)))`) — timer
-   entity attributes have shifted slightly across HA versions in the
-   past.
-4. **`off_duration_sensor.yaml.tmpl`** — polls every 30s via
-   `time_pattern`; confirm this doesn't cause noticeable dashboard lag
-   with a large tracked-device list.
+## Testing
 
-## Conventions to preserve
+```bash
+pytest                                  # tests/test_*.py — pure logic, no HA
+pip install -r requirements-test.txt
+pytest -c pytest-ha.ini                 # tests/ha — integration in a real HA core
+```
 
-- Every card/helper template uses only `{{SLUG}}` (entity_id prefix,
-  lowercase/underscore) and `{{TITLE}}` (display name) as placeholders —
-  nothing else. `generate_tank.py` does a dumb string `.replace()`, so
-  don't introduce a third placeholder without updating the generator.
-- Blueprints stay generic and are never templated/duplicated per tank —
-  only helpers and cards get prefixed.
-- Automations that restore state after a pause (feed mode, water change)
-  use `homeassistant.turn_on`/`turn_off` (domain-agnostic) rather than
-  `switch.turn_on` etc., so switch and fan entities both work.
-- Don't hand-edit files under `tanks/<slug>/` — edit `templates/` and
-  regenerate, or edits get clobbered on the next run.
+`tests/ha/conftest.py` fakes the hardware at the service layer (a
+`Devices` helper that can make a device dead, drop it offline, or flip it
+by hand) and works natively on Windows. New behavior gets a test there.
+CI (`.github/workflows/ci.yml`) runs both suites, a card syntax check,
+hassfest and the HACS action.
 
-## Suggested next tasks
+What the suites cannot see: the card in a real dashboard and the config
+form as the HA frontend renders it. Check those in a live HA when they
+change (card logic can be exercised by loading the JS file in a browser
+with a synthetic `hass` object).
 
-- Push to GitHub (not yet done — see README for the git commands, or
-  just run them from here).
-- Test blueprint logic against a real (or test) HA instance, starting
-  with the four risk points above.
-- Dosing pump cards are the natural next addition — same generator
-  pattern extends cleanly (see README > Known limitations).
-- Consider a GitHub Actions workflow that lints the YAML on push, since
-  this is meant for community use and YAML typos are the most likely
-  contribution-breaking mistake.
+## Releasing
+
+HACS installs GitHub **releases**, never `main`. So: bump versions, add a
+`CHANGELOG.md` entry, commit, push, wait for CI to go green, then
+`gh release create vX.Y.Z`.

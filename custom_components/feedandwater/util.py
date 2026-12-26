@@ -69,3 +69,45 @@ def compute_off_durations(
             }
         )
     return result
+
+
+_FEED_TIME = re.compile(r"^(\d{1,2})[:.](\d{2})$")
+
+
+def parse_feed_times(raw: str) -> list[tuple[int, int]]:
+    """'8:00, 18:30' -> [(8, 0), (18, 30)] — the scheduled-feed times, as
+    24-hour local times separated by commas/spaces/semicolons. Sorted and
+    de-duplicated; empty input is an empty schedule. Raises ValueError
+    naming the first entry that isn't a valid time."""
+    times: set[tuple[int, int]] = set()
+    for part in re.split(r"[,;\s]+", (raw or "").strip()):
+        if not part:
+            continue
+        match = _FEED_TIME.match(part)
+        if not match:
+            raise ValueError(part)
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour > 23 or minute > 59:
+            raise ValueError(part)
+        times.add((hour, minute))
+    return sorted(times)
+
+
+def format_feed_times(times: list[tuple[int, int]]) -> str:
+    return ", ".join(f"{hour:02d}:{minute:02d}" for hour, minute in times)
+
+
+def next_feed_time(times: list[tuple[int, int]], now: datetime) -> datetime | None:
+    """The next occurrence of any scheduled time strictly after `now`
+    (a timezone-aware local datetime)."""
+    if not times:
+        return None
+    from datetime import timedelta
+
+    candidates = []
+    for hour, minute in times:
+        at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if at <= now:
+            at += timedelta(days=1)
+        candidates.append(at)
+    return min(candidates)

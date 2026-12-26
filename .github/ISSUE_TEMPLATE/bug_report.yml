@@ -1,0 +1,68 @@
+name: Bug report
+description: Something isn't working the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. The diagnostics file answers most of the
+        questions a bug needs, so please attach it if you can.
+  - type: input
+    id: version
+    attributes:
+      label: Reef Feed & Water version
+      description: Shown in HACS, or under Settings > Devices & services > Reef Feed & Water.
+      placeholder: "0.24.0"
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Feed mode
+        - Water change
+        - Scheduled feeds
+        - Heaters / ATO / temperature guard
+        - Lights or cabinet light
+        - Phone alerts
+        - A dashboard card
+        - Setup form (adding or rewiring a tank)
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps you took, what the tank did, and what it should have done.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics file
+      description: >-
+        Settings > Devices & services > Reef Feed & Water > your tank > ⋮ >
+        Download diagnostics. Drag the file in here. It lists the devices
+        you wired and what they were reporting; phone alert targets are
+        left out.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines (optional)
+      description: Settings > System > Logs, search for "feedandwater".
+      render: text
+  - type: input
+    id: devices
+    attributes:
+      label: Hardware involved (optional)
+      description: Brand and integration of the pumps or plugs that misbehaved.
+      placeholder: "Jebao MDP via jebao_local, Tapo P110 plug"

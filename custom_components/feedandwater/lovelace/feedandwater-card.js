@@ -56,14 +56,17 @@ const NUMBER_SUFFIXES = [
   "last_water_change_volume",
   "light_timer",
   "cabinet_light_linger",
+  "temp_guard_min",
 ];
-const TEXT_SUFFIXES = ["tracked_devices"];
+const TEXT_SUFFIXES = ["tracked_devices", "feed_schedule"];
+const SWITCH_SUFFIXES = ["scheduled_feeds"];
 
 const ALL_SUFFIXES = [
   ...SENSOR_SUFFIXES.map((s) => ["sensor", s]),
   ...BUTTON_SUFFIXES.map((s) => ["button", s]),
   ...NUMBER_SUFFIXES.map((s) => ["number", s]),
   ...TEXT_SUFFIXES.map((s) => ["text", s]),
+  ...SWITCH_SUFFIXES.map((s) => ["switch", s]),
 ];
 
 // Sliders shown in the per-tank settings drawer, in order.
@@ -75,6 +78,8 @@ const SETTINGS_SLIDERS = [
   ["skimmer_restart_delay", "Skimmer restart delay", "min"],
   ["light_timer", "Light timer (0 = until off)", "min"],
   ["cabinet_light_linger", "Cabinet light off delay", "min"],
+  // unit null = use the entity's own (°C or °F, whatever the system uses)
+  ["temp_guard_min", "Heater guard temperature", null],
 ];
 
 // Shared by the card and its editor so "which tanks exist" is answered
@@ -326,6 +331,11 @@ class FeedAndWaterCard extends HTMLElement {
   _render() {
     if (!this._config) return;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    // Every render rebuilds the DOM. While the feed-times box is being
+    // typed in that would wipe the half-typed text (state updates arrive
+    // constantly), so hold off until the box loses focus.
+    const focused = this.shadowRoot.activeElement;
+    if (focused && focused.matches && focused.matches("input[data-text]")) return;
     const hass = this._hass;
     // Tanks and light timers belong on the main card; maintenance tasks
     // have their own card.
@@ -373,6 +383,16 @@ class FeedAndWaterCard extends HTMLElement {
         .slider-row label { flex: 0 0 11.5em; color: var(--secondary-text-color); }
         .slider-row input[type=range] { flex: 1; }
         .slider-row .val { flex: 0 0 4.5em; text-align: right; }
+        .slider-row input[type=text] { flex: 1; min-width: 0; padding: 5px 8px;
+          font: inherit; background: var(--card-background-color);
+          color: var(--primary-text-color);
+          border: 1px solid var(--divider-color); border-radius: 6px; }
+        .slider-row .onoff { flex: 0 0 4.5em; display: flex; align-items: center;
+          justify-content: flex-end; gap: 4px; cursor: pointer; }
+        .hint { font-size: 0.85em; color: var(--secondary-text-color);
+                padding: 0 0 4px 0; }
+        .next-feed { color: var(--secondary-text-color); font-size: 0.85em;
+                     margin: 4px 0 0 18px; }
         /* Inline feed-timer slider on the tank row (drawer sliders keep
            their wide fixed labels) */
         .tank > .slider-row { margin-top: 8px; }
@@ -415,10 +435,39 @@ class FeedAndWaterCard extends HTMLElement {
                     <label>${esc(label)}</label>
                     <input type="range" min="${a.min}" max="${a.max}" step="${a.step}"
                       value="${st.state}" data-slug="${tank.slug}" data-num="${key}">
-                    <span class="val">${Number(st.state)} ${unit}</span>
+                    <span class="val">${Number(st.state)} ${esc(
+                      unit === null ? a.unit_of_measurement || "" : unit
+                    )}</span>
                   </div>`;
               })
               .join("");
+            // Scheduled feeds: daily times + an on/off that keeps the times
+            let scheduleRow = "";
+            const sched = this._state(tank, "feed_schedule");
+            if (sched) {
+              const sw = this._state(tank, "scheduled_feeds");
+              const on = !sw || sw.state === "on";
+              const value = ["unknown", "unavailable"].includes(sched.state)
+                ? ""
+                : sched.state;
+              const toggle = sw
+                ? `<label class="onoff"><input type="checkbox" ${on ? "checked" : ""}
+                     data-slug="${tank.slug}" data-switch="scheduled_feeds">On</label>`
+                : "";
+              scheduleRow = `<div class="slider-row">
+                  <label>Feed times (daily)</label>
+                  <input type="text" placeholder="e.g. 08:00, 18:30" value="${esc(value)}"
+                    data-slug="${tank.slug}" data-text="feed_schedule">
+                  ${toggle}
+                </div>
+                <div class="hint">${esc(
+                  !value
+                    ? "No scheduled feeds. Enter 24-hour times separated by commas."
+                    : !on
+                      ? "Scheduled feeds are switched off — the times are kept."
+                      : "Runs feed mode at these times using the Feed duration above."
+                )}</div>`;
+            }
             let statsLine = "";
             const stats = this._state(tank, "water_change_stats");
             if (stats && stats.attributes.changes_30d) {
@@ -443,6 +492,7 @@ class FeedAndWaterCard extends HTMLElement {
             }
             drawer = `<div class="drawer">
                 ${sliders}
+                ${scheduleRow}
                 ${statsLine}
                 ${foot}
               </div>`;
@@ -476,6 +526,18 @@ class FeedAndWaterCard extends HTMLElement {
             hass,
             this._state(tank, "feed_stage") || this._state(tank, "light_stage")
           );
+          // Next scheduled feed, when a schedule is set and switched on
+          let nextFeedLine = "";
+          const feedStage = this._state(tank, "feed_stage");
+          const nextFeed = feedStage && feedStage.attributes.next_scheduled_feed;
+          if (nextFeed && !Number.isNaN(new Date(nextFeed).getTime())) {
+            nextFeedLine = `<div class="next-feed">Next scheduled feed ${esc(
+              new Date(nextFeed).toLocaleTimeString([], {
+                hour: "numeric",
+                minute: "2-digit",
+              })
+            )}</div>`;
+          }
           return `<div class="tank">
               <div class="row">
                 <span class="dot ${status.dot}"></span>
@@ -486,6 +548,7 @@ class FeedAndWaterCard extends HTMLElement {
               </div>
               ${warn}
               ${speedsLine}
+              ${nextFeedLine}
               ${feedSlider}
               <div class="chips">${chips}</div>
               ${drawer}
@@ -517,6 +580,39 @@ class FeedAndWaterCard extends HTMLElement {
       el.addEventListener("change", () => {
         const tank = tanks.find((t) => t.slug === el.dataset.slug);
         if (tank) this._setNumber(tank, el.dataset.num, el.value);
+      });
+    });
+    this.shadowRoot.querySelectorAll("input[data-text]").forEach((el) => {
+      const save = () => {
+        const tank = tanks.find((t) => t.slug === el.dataset.slug);
+        const id = tank && tank.entities[el.dataset.text];
+        if (!id) return;
+        const current = this._hass.states[id];
+        if (current && current.state === el.value.trim()) return;
+        // A rejected value (not a time) comes back as an HA error toast;
+        // the next render then shows the stored schedule again.
+        Promise.resolve(
+          this._hass.callService("text", "set_value", {
+            entity_id: id,
+            value: el.value.trim(),
+          })
+        ).catch(() => this._render());
+      };
+      el.addEventListener("change", save);
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") el.blur();
+      });
+      // Renders were held back while typing — catch up once focus leaves.
+      el.addEventListener("blur", () => setTimeout(() => this._render(), 0));
+    });
+    this.shadowRoot.querySelectorAll("input[data-switch]").forEach((el) => {
+      el.addEventListener("change", () => {
+        const tank = tanks.find((t) => t.slug === el.dataset.slug);
+        const id = tank && tank.entities[el.dataset.switch];
+        if (id)
+          this._hass.callService("switch", el.checked ? "turn_on" : "turn_off", {
+            entity_id: id,
+          });
       });
     });
   }

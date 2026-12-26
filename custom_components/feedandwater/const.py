@@ -26,6 +26,16 @@ CONF_LIGHTS = "lights"
 # mode finishes. Watched, so a manual flip releases the claim.
 CONF_CABINET_LIGHTS = "cabinet_lights"
 CONF_SPEED_DISPLAYS = "speed_displays"
+# Temperature guard: an optional tank temperature sensor. While a mode is
+# holding heaters off and the reading drops below the "Heater guard
+# temperature" number, an alert goes out and (unless the restart option is
+# switched off) the held heaters are turned back on.
+CONF_TEMP_SENSOR = "temperature_sensor"
+CONF_TEMP_GUARD_RESTART = "temperature_guard_restart"
+# Push alerts: notify targets ("notify.mobile_app_x" services or notify
+# entities) told about confirmed problems — a device that won't obey, the
+# temperature guard tripping, a water change left paused.
+CONF_NOTIFY = "notify_targets"
 # Equipment status card: any entities to watch (dosers, ATO, heaters…)
 CONF_EQUIPMENT = "equipment"
 
@@ -57,6 +67,7 @@ VALUE_POWER_LOSS_DELAY = "power_loss_delay"
 VALUE_LAST_WATER_CHANGE_VOLUME = "last_water_change_volume"
 VALUE_LIGHT_TIMER = "light_timer"
 VALUE_CABINET_LIGHT_LINGER = "cabinet_light_linger"
+VALUE_TEMP_GUARD_MIN = "temp_guard_min"
 VALUE_NIGHT_LEVEL = "night_level"
 VALUE_NIGHT_TIMER = "night_timer"
 
@@ -76,6 +87,9 @@ NUMBER_SPECS: dict[str, tuple[float, float, float, float, str]] = {
     # How long the cabinet light stays on after a feed/water change is
     # done (0 = off as soon as the mode finishes, up to an hour)
     VALUE_CABINET_LIGHT_LINGER: (15, 0, 60, 5, "min"),
+    # Temperature guard threshold, in the system temperature unit (these
+    # are the °C figures; number.py swaps in TEMP_GUARD_SPEC_F on °F systems)
+    VALUE_TEMP_GUARD_MIN: (24, 15, 30, 0.5, "°C"),
     # Night Feed viewing-light brightness
     VALUE_NIGHT_LEVEL: (25, 5, 100, 5, "%"),
     # Night Feed auto-off timer: 0 = stay on until turned off manually. Read
@@ -83,6 +97,17 @@ NUMBER_SPECS: dict[str, tuple[float, float, float, float, str]] = {
     # schedule resumes), same feel as the Light timer.
     VALUE_NIGHT_TIMER: (0, 0, 60, 5, "min"),
 }
+
+TEMP_GUARD_SPEC_F: tuple[float, float, float, float, str] = (75, 59, 86, 1, "°F")
+
+# Hardware-form sections: section key -> the option keys shown inside it.
+# The form nests its input per section; the flow flattens it again, so
+# entry.options keeps the same flat shape it always had.
+SECTION_PUMPS = "pumps"
+SECTION_HEATERS = "heaters_ato"
+SECTION_LIGHTING = "lighting"
+SECTION_MONITORING = "monitoring"
+SECTION_ALERTS = "alerts"
 
 # "Until I Stop" starts a feed at the max duration rather than a true
 # no-timer mode — the user always taps Stop Feeding first in practice, and

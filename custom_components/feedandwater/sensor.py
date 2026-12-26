@@ -27,6 +27,9 @@ ATTR_SAVED_SPEEDS = "saved_speeds"
 ATTR_HELD_OFF = "held_off"
 # When the cabinet work light's linger timer will switch it off
 ATTR_CABINET_OFF_AT = "cabinet_off_at"
+# Scheduled feeds: the configured times and the next one due
+ATTR_SCHEDULE = "schedule"
+ATTR_NEXT_SCHEDULED = "next_scheduled_feed"
 ATTR_OFF_AT = "off_at"
 
 
@@ -97,11 +100,19 @@ class FeedStageSensor(FeedAndWaterEntity, RestoreEntity, SensorEntity):
         }
         if self.tank.cabinet:
             attrs[ATTR_CABINET_OFF_AT] = _iso(self.tank.cabinet.off_at)
+        schedule = self.tank.schedule
+        if schedule and schedule.times:
+            attrs[ATTR_SCHEDULE] = [f"{h:02d}:{m:02d}" for h, m in schedule.times]
+            attrs[ATTR_NEXT_SCHEDULED] = _iso(schedule.next_at)
         return attrs
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(self.tank.feed.async_add_listener(self.async_write_ha_state))
+        if self.tank.schedule:
+            self.async_on_remove(
+                self.tank.schedule.async_add_listener(self.async_write_ha_state)
+            )
         self.async_on_remove(
             self.tank.unresponsive_listeners.async_add_listener(self.async_write_ha_state)
         )

@@ -1,7 +1,8 @@
-"""Toggle switch for a light-timer group — one entity that turns the
-lights on (honoring the Light timer slider) and off again, so HA's native
-Tile cards get a single-button toggle instead of separate on/off buttons.
-The buttons remain for tap-only dashboards and automations."""
+"""Switches: the light-timer group toggle (one entity that turns the
+lights on, honoring the Light timer slider, and off again — so HA's native
+Tile cards get a single-button toggle; the buttons remain for tap-only
+dashboards and automations), the Night Feed viewing light, and the
+Scheduled feeds on/off switch."""
 from __future__ import annotations
 
 from typing import Any
@@ -27,7 +28,38 @@ async def async_setup_entry(
         entities.append(LightsToggleSwitch(tank))
     if tank.has_night:
         entities.append(NightFeedSwitch(tank))
+    if tank.schedule is not None:
+        entities.append(ScheduledFeedsSwitch(tank))
     async_add_entities(entities)
+
+
+class ScheduledFeedsSwitch(FeedAndWaterEntity, RestoreEntity, SwitchEntity):
+    """Pauses the feed schedule without losing its times (on by default —
+    with no times set there is simply nothing to run)."""
+
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, tank: TankData) -> None:
+        super().__init__(tank, "switch", "scheduled_feeds")
+
+    @property
+    def is_on(self) -> bool:
+        return self.tank.schedule is not None and self.tank.schedule.enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.tank.schedule.async_set_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.tank.schedule.async_set_enabled(False)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.tank.schedule.async_add_listener(self.async_write_ha_state)
+        )
+        last = await self.async_get_last_state()
+        if last is not None and last.state == "off":
+            self.tank.schedule.async_set_enabled(False)
 
 
 class LightsToggleSwitch(FeedAndWaterEntity, SwitchEntity):

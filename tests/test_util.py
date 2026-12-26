@@ -99,3 +99,48 @@ def test_compute_off_durations() -> None:
     # entities that are on report zero off-time and fall back to entity_id as name
     assert result[1]["off_minutes"] == 0.0
     assert result[1]["name"] == "fan.wavemaker"
+
+
+# --- Scheduled-feed time parsing ------------------------------------------
+
+parse_feed_times = _util.parse_feed_times
+format_feed_times = _util.format_feed_times
+next_feed_time = _util.next_feed_time
+
+
+def test_parse_feed_times_sorts_and_dedupes():
+    assert parse_feed_times("18:30, 8:00,08:00") == [(8, 0), (18, 30)]
+    assert parse_feed_times("7.15; 12:00  21:45") == [(7, 15), (12, 0), (21, 45)]
+
+
+def test_parse_feed_times_empty_is_no_schedule():
+    assert parse_feed_times("") == []
+    assert parse_feed_times("  ,  ") == []
+    assert parse_feed_times(None) == []
+
+
+def test_parse_feed_times_rejects_bad_entries():
+    import pytest
+
+    for bad in ("25:00", "8:60", "8am", "0800", "8:5"):
+        with pytest.raises(ValueError):
+            parse_feed_times(f"08:00, {bad}")
+
+
+def test_format_feed_times_round_trip():
+    assert format_feed_times(parse_feed_times("8:00,18:30")) == "08:00, 18:30"
+
+
+def test_next_feed_time_rolls_to_tomorrow():
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    times = [(8, 0), (18, 30)]
+    assert next_feed_time(times, now) == now.replace(hour=18, minute=30)
+    late = now.replace(hour=19)
+    assert next_feed_time(times, late) == datetime(
+        2026, 12, 27, 8, 0, tzinfo=timezone.utc
+    )
+    # Exactly on a slot: that slot is "now", so the next one is returned
+    assert next_feed_time(times, now.replace(hour=8)) == now.replace(
+        hour=18, minute=30
+    )
+    assert next_feed_time([], now) is None

@@ -19,9 +19,11 @@ from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_time,
     async_track_state_change_event,
+    async_track_time_change,
     async_track_time_interval,
 )
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     CONF_ATOS_FEED,
@@ -34,7 +36,10 @@ from .const import (
     CONF_LIGHTS,
     CONF_MAINT_ACTIONS,
     CONF_MAINT_INTERVAL,
+    CONF_NOTIFY,
     CONF_POWER_SENSOR,
+    CONF_TEMP_GUARD_RESTART,
+    CONF_TEMP_SENSOR,
     CONF_PUMP_SPEED_CONTROLS,
     DOMAIN,
     CONF_SPEED_DISPLAYS,
@@ -56,7 +61,9 @@ from .const import (
     LIGHTS_ON_TIMED,
     NUMBER_SPECS,
     SAFETY_TIMEOUT_HOURS,
+    VALUE_FEED_DURATION,
     VALUE_LAST_WATER_CHANGE_VOLUME,
+    VALUE_TEMP_GUARD_MIN,
     VALUE_LIGHT_TIMER,
     VALUE_NIGHT_LEVEL,
     VALUE_NIGHT_TIMER,
@@ -70,6 +77,7 @@ from .const import (
     WC_RESTARTING_SKIMMER,
     WC_RESTARTING_WAVEMAKERS,
 )
+from .util import next_feed_time
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,6 +148,9 @@ class TankData:
     # commanded state, and the interval-timer cancel handle.
     _watchdog_retries: dict[str, int] = field(default_factory=dict)
     _watchdog_unsub: Callable[[], None] | None = field(default=None)
+    # Devices a push alert has already gone out for, so one stuck device is
+    # one alert, not one per sweep. Cleared when it recovers.
+    _alerted_unresponsive: set[str] = field(default_factory=set)
     # Context ids of our own service calls, so a state change caused by
     # this integration is never mistaken for the user overriding it.
     _own_contexts: deque = field(default_factory=lambda: deque(maxlen=64))
@@ -169,10 +180,19 @@ class TankData:
     power: "PowerLossController | None" = field(init=False, default=None)
     lights: "LightController | None" = field(init=False, default=None)
     cabinet: "CabinetLightController | None" = field(init=False, default=None)
+    guard: "TemperatureGuard | None" = field(init=False, default=None)
+    schedule: "FeedScheduler | None" = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.feed = FeedController(self)
         self.water = WaterChangeController(self)
+        if self.has_equipment:
+            self.schedule = FeedScheduler(self)
+        if self.entry.options.get(CONF_TEMP_SENSOR) and (
+            self.option_entities(CONF_HEATERS_FEED)
+            or self.option_entities(CONF_HEATERS_WATER_CHANGE)
+        ):
+            self.guard = TemperatureGuard(self)
         if self.entry.options.get(CONF_POWER_SENSOR):
             self.power = PowerLossController(self)
         if self.entry.options.get(CONF_LIGHTS):
@@ -328,6 +348,47 @@ class TankData:
         if isinstance(value, str):
             return [value]
         return list(value)
+
+    # --- Push alerts ----------------------------------------------------
+
+    def notify_targets(self) -> list[str]:
+        value = self.entry.options.get(CONF_NOTIFY) or []
+        if isinstance(value, str):
+            value = [value]
+        return [str(target).strip() for target in value if str(target).strip()]
+
+    @callback
+    def async_alert(self, title: str, message: str) -> None:
+        """Send a push alert to every configured notify target. A target is
+        a notify entity ("notify.kitchen_display") or a classic notify
+        service ("notify.mobile_app_my_phone" — what the companion app
+        registers). Fire-and-forget: a broken target is logged and never
+        gets in the way of the tank sequencing that raised the alert."""
+        for target in self.notify_targets():
+            name = target.split(".", 1)[1] if target.startswith("notify.") else target
+            if target.startswith("notify.") and self.hass.states.get(target) is not None:
+                service, data = "send_message", {
+                    "entity_id": target,
+                    "title": title,
+                    "message": message,
+                }
+            elif self.hass.services.has_service("notify", name):
+                service, data = name, {"title": title, "message": message}
+            else:
+                _LOGGER.warning(
+                    "Alert target %s doesn't exist (yet) — alert not sent: %s",
+                    target,
+                    message,
+                )
+                continue
+
+            async def _send(service: str = service, data: dict = data) -> None:
+                try:
+                    await self.hass.services.async_call("notify", service, data)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Alert via notify.%s failed: %s", service, err)
+
+            self.entry.async_create_task(self.hass, _send())
 
     # How long after a command before checking the device actually obeyed —
     # long enough for slow-polling plug integrations to report back.
@@ -486,6 +547,7 @@ class TankData:
         for entity_id in entity_ids:
             self._verify_expected.pop(entity_id, None)
             self._watchdog_retries.pop(entity_id, None)
+            self._alerted_unresponsive.discard(entity_id)
 
     # --- Dropout diagnostics --------------------------------------------
 
@@ -678,6 +740,7 @@ class TankData:
             ok = state is not None and state.state == expected
             if ok:
                 self._watchdog_retries.pop(entity_id, None)
+                self._alerted_unresponsive.discard(entity_id)
                 if entity_id in self.unresponsive:
                     self.unresponsive.discard(entity_id)
                     changed = True
@@ -710,6 +773,17 @@ class TankData:
             if retries >= 2 and entity_id not in self.unresponsive:
                 self.unresponsive.add(entity_id)
                 changed = True
+            # ...and worth a push alert, once per episode. (The 15 s check
+            # can flag a device first; the alert still waits for two failed
+            # sweeps so a slow-to-report plug doesn't page anyone.)
+            if retries >= 2 and entity_id not in self._alerted_unresponsive:
+                self._alerted_unresponsive.add(entity_id)
+                self.async_alert(
+                    f"{self.entry.title or self.slug}: device not responding",
+                    f"{self._device_label(entity_id)} should be {expected} but is "
+                    f"{state.state if state else 'missing'}. Check its power and "
+                    "WiFi — it will keep being retried.",
+                )
         if changed:
             self.unresponsive_listeners._notify()
 
@@ -994,6 +1068,10 @@ class TankData:
             self.lights.async_shutdown()
         if self.cabinet:
             self.cabinet.async_shutdown()
+        if self.guard:
+            self.guard.async_shutdown()
+        if self.schedule:
+            self.schedule.async_shutdown()
         self._night_cancel_timer()
         for entity_id in list(self._pump_pause_unsubs):
             self._cancel_pump_timer(entity_id)
@@ -1097,6 +1175,8 @@ class FeedController(_Notifier):
         self.skimmer_resume_at = now + timedelta(minutes=minutes + extra)
         self._schedule()
         self._notify()
+        if tank.guard:
+            await tank.guard.async_check(fresh=True)
 
     async def async_cancel(self) -> None:
         """Stop Feeding pressed: restore wavemakers + speeds immediately,
@@ -1201,6 +1281,8 @@ class FeedController(_Notifier):
                 self.skimmer_resume_at = skimmer_resume_at
                 self._schedule()
                 self._notify()
+                if self.tank.guard:
+                    await self.tank.guard.async_check()
                 return
 
         if stage == FEED_SETTLING:
@@ -1265,6 +1347,8 @@ class WaterChangeController(_Notifier):
         self.safety_at = dt_util.utcnow() + timedelta(hours=SAFETY_TIMEOUT_HOURS)
         self._schedule()
         self._notify()
+        if tank.guard:
+            await tank.guard.async_check(fresh=True)
 
     async def async_resume(self) -> None:
         if self.stage != WC_PAUSED:
@@ -1312,6 +1396,11 @@ class WaterChangeController(_Notifier):
         """Pause left on too long — force the same staged restart."""
         self._unsub_safety = None
         self.safety_at = None
+        self.tank.async_alert(
+            f"{self.tank.entry.title or self.tank.slug}: water change auto-resumed",
+            f"The water change was left paused for {SAFETY_TIMEOUT_HOURS} hours, "
+            "so the pumps have been restarted automatically.",
+        )
         await self.async_resume()
 
     def _schedule(self) -> None:
@@ -1365,6 +1454,8 @@ class WaterChangeController(_Notifier):
             else:
                 self._schedule()
                 self._notify()
+                if self.tank.guard:
+                    await self.tank.guard.async_check()
             return
 
         if stage == WC_RESTARTING_WAVEMAKERS and wavemakers_restart_at is not None:
@@ -1397,6 +1488,203 @@ class WaterChangeController(_Notifier):
     @callback
     def async_shutdown(self) -> None:
         self._cancel_timers()
+
+
+class TemperatureGuard(_Notifier):
+    """Safety net for held-off heaters. While feed mode or a water change
+    is holding heaters off, a tank temperature below the "Heater guard
+    temperature" number raises an alert — and, unless the restart option
+    is switched off, turns the held heaters back on early. The mode itself
+    carries on; only the heaters leave its hold list."""
+
+    def __init__(self, tank: TankData) -> None:
+        super().__init__()
+        self.tank = tank
+        self.sensor: str = str(tank.entry.options[CONF_TEMP_SENSOR])
+        self.tripped_at: datetime | None = None
+        self.last_reading: float | None = None
+        self._alerted = False
+        self._unsub: Callable[[], None] | None = async_track_state_change_event(
+            tank.hass, [self.sensor], self._async_sensor_changed
+        )
+
+    @property
+    def restarts_heaters(self) -> bool:
+        return bool(self.tank.entry.options.get(CONF_TEMP_GUARD_RESTART, True))
+
+    def reading(self) -> float | None:
+        """The sensor's value in the system temperature unit (the unit the
+        threshold number uses), or None when it can't be read."""
+        hass = self.tank.hass
+        state = hass.states.get(self.sensor)
+        if state is None or state.state in ("unknown", "unavailable"):
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        unit = state.attributes.get("unit_of_measurement")
+        system = hass.config.units.temperature_unit
+        if unit in TemperatureConverter.VALID_UNITS and unit != system:
+            value = TemperatureConverter.convert(value, unit, system)
+        return value
+
+    def held_heaters(self) -> dict[str, list[str]]:
+        """Heaters currently held off, per mode ("feed" / "water")."""
+        tank = self.tank
+        held: dict[str, list[str]] = {}
+        for mode, controller, key in (
+            ("feed", tank.feed, CONF_HEATERS_FEED),
+            ("water", tank.water, CONF_HEATERS_WATER_CHANGE),
+        ):
+            heaters = tank.option_entities(key)
+            mine = [e for e in controller.saved_aux if e in heaters]
+            if mine:
+                held[mode] = mine
+        return held
+
+    async def _async_sensor_changed(self, _event: Any) -> None:
+        await self.async_check()
+
+    async def async_check(self, fresh: bool = False) -> None:
+        """Compare the reading to the threshold; `fresh` marks the start of
+        a new hold, so an alert-only guard speaks up again."""
+        if fresh:
+            self._alerted = False
+        held = self.held_heaters()
+        if not held:
+            self._alerted = False
+            return
+        reading = self.reading()
+        if reading is None:
+            return
+        self.last_reading = reading
+        tank = self.tank
+        threshold = float(tank.values[VALUE_TEMP_GUARD_MIN])
+        if reading >= threshold:
+            return
+        restart = self.restarts_heaters
+        if not restart and self._alerted:
+            return
+        self._alerted = True
+        self.tripped_at = dt_util.utcnow()
+
+        heaters: list[str] = []
+        for mine in held.values():
+            heaters += [e for e in mine if e not in heaters]
+        if restart:
+            # Out of the hold lists first (synchronously), so neither a
+            # second sensor update nor the mode's own restore re-commands.
+            for controller in (tank.feed, tank.water):
+                if any(e in heaters for e in controller.saved_aux):
+                    controller.saved_aux = [
+                        e for e in controller.saved_aux if e not in heaters
+                    ]
+                    controller._notify()
+            await tank.async_turn("turn_on", heaters)
+
+        unit = tank.hass.config.units.temperature_unit
+        name = tank.entry.title or tank.slug
+        modes = " and ".join(
+            "feed mode" if mode == "feed" else "a water change" for mode in held
+        )
+        labels = ", ".join(tank._device_label(e) for e in heaters)
+        message = (
+            f"{name} is at {reading:.1f} {unit} — below the {threshold:g} {unit} "
+            f"heater guard while {modes} holds the heater off. "
+        ) + (
+            f"Turned back on: {labels}."
+            if restart
+            else f"Still off: {labels} — finish up or switch it back on."
+        )
+        tank.hass.bus.async_fire(
+            f"{DOMAIN}_temperature_guard",
+            {
+                "tank": name,
+                "slug": tank.slug,
+                "temperature": reading,
+                "threshold": threshold,
+                "unit": unit,
+                "heaters": heaters,
+                "restarted": restart,
+            },
+        )
+        from homeassistant.components import persistent_notification
+
+        persistent_notification.async_create(
+            tank.hass,
+            message,
+            title="Reef temperature guard",
+            notification_id=f"{DOMAIN}_tempguard_{tank.slug}",
+        )
+        tank.async_alert(f"{name}: temperature guard", message)
+        self._notify()
+
+    @callback
+    def async_shutdown(self) -> None:
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
+
+
+class FeedScheduler(_Notifier):
+    """Scheduled feeds: start feed mode at fixed local times every day,
+    using the Feed duration slider. A slot is skipped (never queued) when a
+    feed or water change is already running, or when the Scheduled feeds
+    switch is off. Slots missed while HA was down are not run late."""
+
+    def __init__(self, tank: TankData) -> None:
+        super().__init__()
+        self.tank = tank
+        self.times: list[tuple[int, int]] = []
+        self.enabled = True
+        self._unsubs: list[Callable[[], None]] = []
+
+    @property
+    def next_at(self) -> datetime | None:
+        if not self.enabled:
+            return None
+        return next_feed_time(self.times, dt_util.now())
+
+    @callback
+    def async_set_times(self, times: list[tuple[int, int]]) -> None:
+        self.times = list(times)
+        self._cancel()
+        for hour, minute in self.times:
+            self._unsubs.append(
+                async_track_time_change(
+                    self.tank.hass, self._async_fire, hour=hour, minute=minute, second=0
+                )
+            )
+        self._notify()
+
+    @callback
+    def async_set_enabled(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self._notify()
+
+    async def _async_fire(self, _now: datetime) -> None:
+        tank = self.tank
+        if not self.enabled:
+            return
+        if tank.feed.stage != FEED_IDLE or tank.water.stage != WC_IDLE:
+            _LOGGER.info(
+                "%s: scheduled feed skipped — a feed or water change is running",
+                tank.slug,
+            )
+        else:
+            await tank.feed.async_start(tank.values[VALUE_FEED_DURATION])
+        # Either way "next feed" has moved on.
+        self._notify()
+
+    def _cancel(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs = []
+
+    @callback
+    def async_shutdown(self) -> None:
+        self._cancel()
 
 
 class LightController(_Notifier):

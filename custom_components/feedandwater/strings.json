@@ -76,37 +76,81 @@
       "hardware": {
         "title": "Tank hardware",
         "description": "Pick this tank's equipment. Any brand works as long as the device shows up in Home Assistant as a switch or fan. Most fields are optional — leave empty anything you don't have.",
-        "data": {
-          "wavemakers": "Wavemaker(s)",
-          "skimmers": "Skimmer(s)",
-          "return_pumps": "Return pump(s)",
-          "pump_speed_controls": "Return pump speed control(s)",
-          "heaters_water_change": "Heater(s) — off during water changes",
-          "heaters_feed": "Heater(s) — off while feeding",
-          "atos_water_change": "ATO(s) — off during water changes",
-          "atos_feed": "ATO(s) — off while feeding",
-          "power_sensor": "Mains/UPS power sensor",
-          "lights": "Stand / tank light(s)",
-          "cabinet_lights": "Cabinet work light(s)",
-          "speed_displays": "Speed display(s)",
-          "equipment": "Equipment to watch",
-          "tank_volume_l": "Tank volume (optional)"
-        },
-        "data_description": {
-          "wavemakers": "Paused during feeding and water changes.",
-          "skimmers": "Paused during feeding (with an extra settling buffer) and water changes.",
-          "return_pumps": "Paused during water changes; restarted first.",
-          "pump_speed_controls": "Optional. How feed mode slows your return pump: a number entity or the pump's fan entity (power+speed combined) gets lowered to the feed speed; a plain switch (a single-speed pump) is turned off during feeding. Either way it's restored automatically afterwards.",
-          "heaters_water_change": "Optional. Powered off the moment the pause starts, so an exposed heater can't run dry and crack as the level drops. Whatever was on comes back on when the return pump restarts — and the watchdog checks it really did. A heater you'd left off stays off.",
-          "heaters_feed": "Optional. Heater(s) to also power off while feed mode runs; whatever was on is restored when the wavemakers resume.",
-          "atos_water_change": "Optional. Auto top-off powered off during water changes, so the falling level doesn't make it dump fresh water. Back on when the return pump restarts.",
-          "atos_feed": "Optional. ATO(s) to also pause while feed mode runs; restored when the wavemakers resume.",
-          "power_sensor":"Optional. A sensor that shows when mains/UPS power is on — enables a delayed skimmer restart after a power cut, so it doesn't foam over.",
-          "lights": "Optional. Lights (or anything switchable — e.g. a Tapo plug running LED strips) you want a tap-to-run timer for. The Light timer slider sets how long they stay on; 0 keeps them on until you tap Lights off.",
-          "cabinet_lights": "Optional. Lighting inside the cabinet/stand, switched on the moment you start a feed or water change so you can see what you're doing. It stays on through the mode and switches off by itself afterwards — the \"Cabinet light off delay\" slider sets how long after you're done (0 = straight away, up to an hour). Flip the light yourself at any point and the integration lets go of it.",
-          "speed_displays":"Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
-          "equipment": "Optional. Extra devices for the Equipment status card — dosers, ATO, heaters… (switches, sensors, binary sensors, numbers).",
-          "tank_volume_l": "Total system volume in litres. Enables water-change stats — e.g. how many % of the tank you're changing per week."
+        "sections": {
+          "pumps": {
+            "name": "Pumps & skimmer",
+            "description": "The gear that feed mode and water changes pause.",
+            "data": {
+              "wavemakers": "Wavemaker(s)",
+              "skimmers": "Skimmer(s)",
+              "return_pumps": "Return pump(s)",
+              "pump_speed_controls": "Return pump speed control(s)"
+            },
+            "data_description": {
+              "wavemakers": "Paused during feeding and water changes.",
+              "skimmers": "Paused during feeding (with an extra settling buffer) and water changes.",
+              "return_pumps": "Paused during water changes; restarted first.",
+              "pump_speed_controls": "Optional. How feed mode slows your return pump: a number entity or the pump's fan entity (power+speed combined) gets lowered to the feed speed; a plain switch (a single-speed pump) is turned off during feeding. Either way it's restored automatically afterwards."
+            }
+          },
+          "heaters_ato": {
+            "name": "Heaters & ATO",
+            "description": "Optional. Devices to hold off during a mode, and a temperature guard so a held-off heater can't let the tank get cold.",
+            "data": {
+              "heaters_water_change": "Heater(s) — off during water changes",
+              "heaters_feed": "Heater(s) — off while feeding",
+              "atos_water_change": "ATO(s) — off during water changes",
+              "atos_feed": "ATO(s) — off while feeding",
+              "temperature_sensor": "Tank temperature sensor",
+              "temperature_guard_restart": "Guard turns held heaters back on"
+            },
+            "data_description": {
+              "heaters_water_change": "Optional. Powered off the moment the pause starts, so an exposed heater can't run dry and crack as the level drops. Whatever was on comes back on when the return pump restarts — and the watchdog checks it really did. A heater you'd left off stays off.",
+              "heaters_feed": "Optional. Heater(s) to also power off while feed mode runs; whatever was on is restored when the wavemakers resume.",
+              "atos_water_change": "Optional. Auto top-off powered off during water changes, so the falling level doesn't make it dump fresh water. Back on when the return pump restarts.",
+              "atos_feed": "Optional. ATO(s) to also pause while feed mode runs; restored when the wavemakers resume.",
+              "temperature_sensor": "Optional. Enables the heater guard: if the tank drops below the Heater guard temperature setting while a mode is holding a heater off, you get an alert.",
+              "temperature_guard_restart": "On: a tripped guard also switches the held heater(s) back on early. Switch this off if your heater sits where the water level drops during a water change (a heater running dry can crack) and the guard will only alert you."
+            }
+          },
+          "lighting": {
+            "name": "Lighting",
+            "description": "Optional. A tap-to-run light timer and a cabinet work light.",
+            "data": {
+              "lights": "Stand / tank light(s)",
+              "cabinet_lights": "Cabinet work light(s)"
+            },
+            "data_description": {
+              "lights": "Optional. Lights (or anything switchable — e.g. a Tapo plug running LED strips) you want a tap-to-run timer for. The Light timer slider sets how long they stay on; 0 keeps them on until you tap Lights off.",
+              "cabinet_lights": "Optional. Lighting inside the cabinet/stand, switched on the moment you start a feed or water change so you can see what you're doing. It stays on through the mode and switches off by itself afterwards — the \"Cabinet light off delay\" slider sets how long after you're done (0 = straight away, up to an hour). Flip the light yourself at any point and the integration lets go of it."
+            }
+          },
+          "monitoring": {
+            "name": "Monitoring & extras",
+            "description": "Optional. Extra readouts for the Speed and Equipment cards, power-loss protection and water-change stats.",
+            "data": {
+              "speed_displays": "Speed display(s)",
+              "equipment": "Equipment to watch",
+              "power_sensor": "Mains/UPS power sensor",
+              "tank_volume_l": "Tank volume (optional)"
+            },
+            "data_description": {
+              "speed_displays": "Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
+              "equipment": "Optional. Extra devices for the Equipment status card — dosers, ATO, heaters… (switches, sensors, binary sensors, numbers).",
+              "power_sensor": "Optional. A sensor that shows when mains/UPS power is on — enables a delayed skimmer restart after a power cut, so it doesn't foam over.",
+              "tank_volume_l": "Total system volume in litres. Enables water-change stats — e.g. how many % of the tank you're changing per week."
+            }
+          },
+          "alerts": {
+            "name": "Phone alerts",
+            "description": "Optional. Get told on your phone when the tank needs you.",
+            "data": {
+              "notify_targets": "Send alerts to"
+            },
+            "data_description": {
+              "notify_targets": "Phones or other notify targets to tell about a device that won't switch (after two failed retries), the heater guard tripping, or a water change left paused until the 2-hour safety restart. Pick from the list (the Home Assistant app appears as notify.mobile_app_ followed by your phone's name) or type one in."
+            }
+          }
         }
       },
       "equipment": {
@@ -196,38 +240,84 @@
         "title": "Rewire tank hardware",
         "description": "Change which devices this tank controls — e.g. swap practice/demo entities for real hardware. Your settings sliders and history are kept.",
         "data": {
-          "wavemakers": "Wavemaker(s)",
-          "skimmers": "Skimmer(s)",
-          "return_pumps": "Return pump(s)",
-          "pump_speed_controls": "Return pump speed control(s)",
-          "heaters_water_change": "Heater(s) — off during water changes",
-          "heaters_feed": "Heater(s) — off while feeding",
-          "atos_water_change": "ATO(s) — off during water changes",
-          "atos_feed": "ATO(s) — off while feeding",
-          "power_sensor": "Mains/UPS power sensor",
-          "lights": "Stand / tank light(s)",
-          "cabinet_lights": "Cabinet work light(s)",
-          "speed_displays": "Speed display(s)",
-          "equipment": "Equipment to watch",
-          "tank_volume_l": "Tank volume (optional)",
           "maintenance_actions": "Action to run (optional)",
           "maintenance_status": "Status sensor (optional)",
           "maintenance_interval": "Repeat every (days)"
         },
-        "data_description": {
-          "wavemakers": "Paused during feeding and water changes.",
-          "skimmers": "Paused during feeding (with an extra settling buffer) and water changes.",
-          "return_pumps": "Paused during water changes; restarted first.",
-          "pump_speed_controls": "Optional. How feed mode slows your return pump: a number entity or the pump's fan entity (power+speed combined) gets lowered to the feed speed; a plain switch (a single-speed pump) is turned off during feeding. Either way it's restored automatically afterwards.",
-          "heaters_water_change": "Optional. Powered off the moment the pause starts, so an exposed heater can't run dry and crack as the level drops. Whatever was on comes back on when the return pump restarts — and the watchdog checks it really did. A heater you'd left off stays off.",
-          "heaters_feed": "Optional. Heater(s) to also power off while feed mode runs; whatever was on is restored when the wavemakers resume.",
-          "atos_water_change": "Optional. Auto top-off powered off during water changes, so the falling level doesn't make it dump fresh water. Back on when the return pump restarts.",
-          "atos_feed": "Optional. ATO(s) to also pause while feed mode runs; restored when the wavemakers resume.",
-          "power_sensor":"Optional. A sensor that shows when mains/UPS power is on — enables a delayed skimmer restart after a power cut, so it doesn't foam over.",
-          "lights": "Optional. Lights (or anything switchable — e.g. a Tapo plug running LED strips) you want a tap-to-run timer for. The Light timer slider sets how long they stay on; 0 keeps them on until you tap Lights off.",
-          "cabinet_lights": "Optional. Lighting inside the cabinet/stand, switched on the moment you start a feed or water change so you can see what you're doing. It stays on through the mode and switches off by itself afterwards — the \"Cabinet light off delay\" slider sets how long after you're done (0 = straight away, up to an hour). Flip the light yourself at any point and the integration lets go of it.",
-          "speed_displays":"Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
-          "equipment": "Optional. Extra devices for the Equipment status card — dosers, ATO, heaters… (switches, sensors, binary sensors, numbers)."
+        "sections": {
+          "pumps": {
+            "name": "Pumps & skimmer",
+            "description": "The gear that feed mode and water changes pause.",
+            "data": {
+              "wavemakers": "Wavemaker(s)",
+              "skimmers": "Skimmer(s)",
+              "return_pumps": "Return pump(s)",
+              "pump_speed_controls": "Return pump speed control(s)"
+            },
+            "data_description": {
+              "wavemakers": "Paused during feeding and water changes.",
+              "skimmers": "Paused during feeding (with an extra settling buffer) and water changes.",
+              "return_pumps": "Paused during water changes; restarted first.",
+              "pump_speed_controls": "Optional. How feed mode slows your return pump: a number entity or the pump's fan entity (power+speed combined) gets lowered to the feed speed; a plain switch (a single-speed pump) is turned off during feeding. Either way it's restored automatically afterwards."
+            }
+          },
+          "heaters_ato": {
+            "name": "Heaters & ATO",
+            "description": "Optional. Devices to hold off during a mode, and a temperature guard so a held-off heater can't let the tank get cold.",
+            "data": {
+              "heaters_water_change": "Heater(s) — off during water changes",
+              "heaters_feed": "Heater(s) — off while feeding",
+              "atos_water_change": "ATO(s) — off during water changes",
+              "atos_feed": "ATO(s) — off while feeding",
+              "temperature_sensor": "Tank temperature sensor",
+              "temperature_guard_restart": "Guard turns held heaters back on"
+            },
+            "data_description": {
+              "heaters_water_change": "Optional. Powered off the moment the pause starts, so an exposed heater can't run dry and crack as the level drops. Whatever was on comes back on when the return pump restarts — and the watchdog checks it really did. A heater you'd left off stays off.",
+              "heaters_feed": "Optional. Heater(s) to also power off while feed mode runs; whatever was on is restored when the wavemakers resume.",
+              "atos_water_change": "Optional. Auto top-off powered off during water changes, so the falling level doesn't make it dump fresh water. Back on when the return pump restarts.",
+              "atos_feed": "Optional. ATO(s) to also pause while feed mode runs; restored when the wavemakers resume.",
+              "temperature_sensor": "Optional. Enables the heater guard: if the tank drops below the Heater guard temperature setting while a mode is holding a heater off, you get an alert.",
+              "temperature_guard_restart": "On: a tripped guard also switches the held heater(s) back on early. Switch this off if your heater sits where the water level drops during a water change (a heater running dry can crack) and the guard will only alert you."
+            }
+          },
+          "lighting": {
+            "name": "Lighting",
+            "description": "Optional. A tap-to-run light timer and a cabinet work light.",
+            "data": {
+              "lights": "Stand / tank light(s)",
+              "cabinet_lights": "Cabinet work light(s)"
+            },
+            "data_description": {
+              "lights": "Optional. Lights (or anything switchable — e.g. a Tapo plug running LED strips) you want a tap-to-run timer for. The Light timer slider sets how long they stay on; 0 keeps them on until you tap Lights off.",
+              "cabinet_lights": "Optional. Lighting inside the cabinet/stand, switched on the moment you start a feed or water change so you can see what you're doing. It stays on through the mode and switches off by itself afterwards — the \"Cabinet light off delay\" slider sets how long after you're done (0 = straight away, up to an hour). Flip the light yourself at any point and the integration lets go of it."
+            }
+          },
+          "monitoring": {
+            "name": "Monitoring & extras",
+            "description": "Optional. Extra readouts for the Speed and Equipment cards, power-loss protection and water-change stats.",
+            "data": {
+              "speed_displays": "Speed display(s)",
+              "equipment": "Equipment to watch",
+              "power_sensor": "Mains/UPS power sensor",
+              "tank_volume_l": "Tank volume (optional)"
+            },
+            "data_description": {
+              "speed_displays": "Optional. Extra pumps to show on the Speed card. Number/fan entities show their speed; plain switches (e.g. a pump on a Tapo plug) show on/off — and every pump gets the card's Off button and timer. Feed-mode speed controls are always shown automatically.",
+              "equipment": "Optional. Extra devices for the Equipment status card — dosers, ATO, heaters… (switches, sensors, binary sensors, numbers).",
+              "power_sensor": "Optional. A sensor that shows when mains/UPS power is on — enables a delayed skimmer restart after a power cut, so it doesn't foam over."
+            }
+          },
+          "alerts": {
+            "name": "Phone alerts",
+            "description": "Optional. Get told on your phone when the tank needs you.",
+            "data": {
+              "notify_targets": "Send alerts to"
+            },
+            "data_description": {
+              "notify_targets": "Phones or other notify targets to tell about a device that won't switch (after two failed retries), the heater guard tripping, or a water change left paused until the 2-hour safety restart. Pick from the list (the Home Assistant app appears as notify.mobile_app_ followed by your phone's name) or type one in."
+            }
+          }
         }
       }
     }
@@ -266,6 +356,9 @@
       },
       "night_timer": {
         "name": "Night timer"
+      },
+      "temp_guard_min": {
+        "name": "Heater guard temperature"
       }
     },
     "button": {
@@ -323,11 +416,17 @@
     "text": {
       "tracked_devices": {
         "name": "Tracked devices"
+      },
+      "feed_schedule": {
+        "name": "Feed schedule"
       }
     },
     "switch": {
       "lights": {
         "name": "Lights"
+      },
+      "scheduled_feeds": {
+        "name": "Scheduled feeds"
       }
     }
   }
