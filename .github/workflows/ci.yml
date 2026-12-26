@@ -29,6 +29,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-test.txt
       - run: pip install -r requirements-test.txt
+      # The test plugin leaves some of Home Assistant's own dependencies
+      # unpinned, and pip then picks releases newer than this HA version
+      # was built against (habluetooth 10 vs the pinned 7 broke the
+      # plugin's fixtures). Home Assistant ships its exact pins — apply them.
+      - name: Pin dependencies to Home Assistant's constraints
+        run: |
+          CONSTRAINTS="$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')"
+          pip install -r requirements-test.txt -c "$CONSTRAINTS"
       - run: pytest -c pytest-ha.ini -q
 
   card-syntax:
